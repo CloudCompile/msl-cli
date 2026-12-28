@@ -34,6 +34,7 @@ pub struct State {
     pub tasks: Vec<Value>,
     pub refresh_calls: usize,
     pub valid_access: Vec<String>,
+    pub repeat_task_occurrences: bool,
 }
 
 pub struct FakeMSL {
@@ -53,6 +54,7 @@ impl FakeMSL {
             tasks: data::activities_tasks(),
             refresh_calls: 0,
             valid_access: vec![data::ACCESS.to_string()],
+            repeat_task_occurrences: false,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let thread_state = Arc::clone(&state);
@@ -170,6 +172,12 @@ impl FakeMSL {
     pub fn refresh_calls(&self) -> usize {
         self.state.lock().unwrap().refresh_calls
     }
+
+    /// Make the calendar return every task occurrence twice, as the real API
+    /// does when an occurrence spans more than one day.
+    pub fn repeat_task_occurrences(&self) {
+        self.state.lock().unwrap().repeat_task_occurrences = true;
+    }
 }
 
 impl Drop for FakeMSL {
@@ -275,10 +283,9 @@ fn err(message: &str, status: u16) -> (u16, Value) {
     )
 }
 
-fn task_occurrence_rows(tasks: &[Value]) -> Vec<Value> {
-    // The real API repeats a task's occurrence once per day of its span (one
-    // row per covered day), so each task is returned twice here and tasks()
-    // must dedupe by id.
+fn task_occurrence_rows(tasks: &[Value], repeat: bool) -> Vec<Value> {
+    // When `repeat` is on (multi-day occurrence spans), the real API repeats
+    // a task's occurrence once per covered day, which is what tasks() dedupes.
     let mut out = Vec::new();
     for t in tasks {
         let mut row = t.clone();
@@ -287,7 +294,9 @@ fn task_occurrence_rows(tasks: &[Value]) -> Vec<Value> {
             let due = row.get("due_date").cloned().unwrap_or(Value::Null);
             row["start_time"] = due;
         }
-        out.push(row.clone());
+        if repeat {
+            out.push(row.clone());
+        }
         out.push(row);
     }
     out
@@ -381,7 +390,8 @@ fn handle(
             );
         }
         let mut out = data::calendar_between(&start, &end);
-        out.extend(task_occurrence_rows(&state.tasks));
+        let repeat = state.repeat_task_occurrences;
+        out.extend(task_occurrence_rows(&state.tasks, repeat));
         return ok(Value::Array(out), 200);
     }
     if path == "/user-calendar/activities" && method == "GET" {

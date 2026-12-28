@@ -81,7 +81,7 @@ fn today_json() {
     let fake = FakeMSL::start();
     let r = cli(&fake, dir.path(), &["today", "--json"]);
     assert_eq!(r.code, 0, "{}", r.combined());
-    let data: Value = r.json();
+    let data: Value = r.try_json().unwrap();
     assert_eq!(data["user"]["email"], data::EMAIL);
     let classes = data["classes"].as_array().unwrap();
     assert!(classes.iter().any(|c| c["title"] == "Algebra I"));
@@ -108,10 +108,10 @@ fn week_start_and_next() {
     let today = today_date();
     let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
     let r = cli(&fake, dir.path(), &["week", "--json"]);
-    let data: Value = r.json();
+    let data: Value = r.try_json().unwrap();
     assert_eq!(data["start"], monday.format("%Y-%m-%d").to_string());
     let later = cli(&fake, dir.path(), &["week", "--next", "--json"]);
-    let later_data: Value = later.json();
+    let later_data: Value = later.try_json().unwrap();
     assert_eq!(
         later_data["start"],
         (monday + Duration::days(7)).format("%Y-%m-%d").to_string()
@@ -184,7 +184,7 @@ fn tasks_overdue() {
     let dir = tempfile::tempdir().unwrap();
     let fake = FakeMSL::start();
     let r = cli(&fake, dir.path(), &["tasks", "--overdue", "--json"]);
-    let data: Value = r.json();
+    let data: Value = r.try_json().unwrap();
     let titles: Vec<&str> = data["tasks"]
         .as_array()
         .unwrap()

@@ -111,6 +111,7 @@ fn calendar_end_date_is_inclusive() {
 fn tasks_come_from_calendar_and_are_deduped() {
     let (_dir, _guard) = config_dir();
     let fake = FakeMSL::start();
+    fake.repeat_task_occurrences();
     let client = logged_in(&fake);
     let tasks = client.tasks().unwrap();
     let ids: Vec<String> = tasks
