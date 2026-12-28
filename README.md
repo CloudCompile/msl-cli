@@ -1,10 +1,10 @@
 # msl
 
-[![tests](https://github.com/CloudCompile/msl-cli/actions/workflows/tests.yml/badge.svg)](https://github.com/CloudCompile/msl-cli/actions/workflows/tests.yml)
+[![ci](https://github.com/CloudCompile/msl-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/CloudCompile/msl-cli/actions/workflows/ci.yml)
 
-MyStudyLife timetable, tasks and exams in your terminal — built the same
-way as `skyward`: Python, typer/rich, `--json` everywhere, and a small
-config file instead of storing secrets in shell history.
+MyStudyLife timetable, tasks and exams in your terminal — a Rust CLI built the
+same way as `skyward`: clap, `--json` everywhere, and a small config file
+instead of storing secrets in shell history.
 
 MyStudyLife's web app is Flutter, so there is no HTML to scrape. This talks
 to the app's own backend (`be.mystudylife.com`) using the endpoints and
@@ -29,6 +29,23 @@ Tasks due today
 no tasks due today
 ```
 
+## Install
+
+Build with Cargo and put the binary on your `PATH`:
+
+```console
+$ cargo install --path .
+```
+
+or build a release binary and symlink both command names (`msl`, `mystudylife`)
+into `~/.local/bin`:
+
+```console
+$ ./install.sh
+```
+
+The script also writes a `chmod 600` template at `~/.config/msl/config`.
+
 ## Commands
 
 | command | shows |
@@ -47,9 +64,11 @@ Writing:
 | --- | --- |
 | `msl add "Read ch 4" --due tomorrow [-c Biology] [-n note] [--at 15:30]` | create a task |
 | `msl done "ch 4"` / `msl undone "ch 4"` | mark complete / reopen |
+| `msl move "ch 4" tomorrow` | reschedule a task |
+| `msl edit "ch 4" [--title T] [--due D] [--note N]` | change a task's title, date or notes |
 | `msl rm "ch 4" [-y]` | delete (asks unless `-y`) |
 
-`today`, `week` and `timetable` also take `--json`; `add` takes `--json` too.
+`today`, `week`, `timetable`, `tasks`, `exams` and `add` also take `--json`.
 
 `--due` is required and accepts `YYYY-MM-DD`, `today`, `tomorrow`, or a
 weekday name. When several tasks match a `done`/`rm` fragment, it lists them
@@ -67,7 +86,7 @@ in `~/.config/msl/config` (installed `chmod 600`), or `--email/-e` and
 `--password/-p`, or `MSL_EMAIL` / `MSL_PASSWORD`.
 
 Tokens: access ~24h, refresh ~30d. They're cached in
-`~/.config/msl/session.json` (600, written via a 0600 temp file + rename).
+`~/.config/msl/session.json` (0600, written via a 0600 temp file + rename).
 Password is only used when the refresh token has also expired. `msl logout`
 deletes the cache.
 
@@ -109,21 +128,25 @@ so `msl add` requires `--due`.
 ## Tests
 
 ```console
-$ python3 -m pytest
+$ cargo test
 ```
 
-67 tests: parsers over realistic payloads, every CLI command end-to-end
-against `tests/fake_msl.py` (login requirement, entity-type check, exclusive
-`end_date`, 401 handling), and the write path including the two-id trap:
-completing with a `schedule_id` must fail, deleting with an occurrence `id`
-must not delete.
+86 tests: parsers over realistic payloads, every CLI command end-to-end
+against a fake MyStudyLife backend (`tests/common/fake_msl.rs`: login
+requirement, entity-type check, exclusive `end_date`, 401 handling), and the
+write path including the two-id trap: completing with a `schedule_id` must
+fail, deleting with an occurrence `id` must not delete. Tests never need live
+credentials or network access.
+
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test` and `cargo build --release` on every push and pull request.
 
 ## Notes
 
 - Unofficial; no affiliation with MyStudyLife. It makes the same requests
   the web app makes, with your own account.
 - MSL's internals are less stable than Skyward's. If something breaks,
-  `msl/client.py` holds the endpoints and `msl/parse.py` the field names.
+  `src/client.rs` holds the endpoints and `src/parse.rs` the field names.
 
 ## See also
 

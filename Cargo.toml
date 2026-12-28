@@ -1,0 +1,31 @@
+[package]
+name = "msl-cli"
+version = "0.1.0"
+edition = "2021"
+description = "MyStudyLife timetable, tasks and exams in your terminal"
+license = "MIT"
+readme = "README.md"
+
+[lib]
+name = "msl_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "msl"
+path = "src/main.rs"
+
+[[bin]]
+name = "mystudylife"
+path = "src/bin/mystudylife.rs"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"
