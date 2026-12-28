@@ -19,9 +19,9 @@ impl Output {
         format!("{}{}", self.stdout, self.stderr)
     }
 
-    pub fn json(&self) -> serde_json::Value {
-        serde_json::from_str(&self.stdout).unwrap_or_else(|e| {
-            panic!(
+    pub fn try_json(&self) -> Result<serde_json::Value, String> {
+        serde_json::from_str(&self.stdout).map_err(|e| {
+            format!(
                 "stdout was not JSON ({e}); exit code {}, stdout: {}, stderr: {}",
                 self.code, self.stdout, self.stderr
             )

@@ -1,15 +1,48 @@
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{
+    Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc,
+};
 
-/// Today's date in the machine's local timezone. MSL sends naive local
-/// timestamps, so all date comparisons stay in local wall-clock time rather
-/// than converting through UTC.
-pub fn today() -> NaiveDate {
-    Local::now().date_naive()
+fn parse_tz_offset(raw: &str) -> Option<FixedOffset> {
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("utc") || raw == "Z" {
+        return FixedOffset::east_opt(0);
+    }
+    let (sign, rest) = match raw.chars().next() {
+        Some('+') => (1, &raw[1..]),
+        Some('-') => (-1, &raw[1..]),
+        _ => return None,
+    };
+    let (hours, minutes) = rest.split_once(':').unwrap_or((rest, "0"));
+    let hours: i32 = hours.parse().ok()?;
+    let minutes: i32 = minutes.parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))
 }
 
-/// The current local wall-clock time, matching MSL's naive timestamps.
+/// The timezone MSL wall-clock times are interpreted in: `MSL_TZ` when set
+/// (`UTC`, `Z`, or a `+HH:MM` / `-HH:MM` offset), otherwise the machine's
+/// local offset.
+pub fn timezone() -> FixedOffset {
+    if let Ok(raw) = std::env::var("MSL_TZ") {
+        if let Some(offset) = parse_tz_offset(&raw) {
+            return offset;
+        }
+    }
+    *Local::now().offset()
+}
+
+/// Today's date in the configured timezone. MSL sends naive wall-clock
+/// timestamps, so date comparisons stay in that timezone rather than
+/// converting every timestamp through UTC.
+pub fn today() -> NaiveDate {
+    now().date()
+}
+
+/// The current wall-clock time in the configured timezone.
 pub fn now() -> NaiveDateTime {
-    Local::now().naive_local()
+    Utc::now().with_timezone(&timezone()).naive_local()
 }
 
 pub fn isoformat(dt: NaiveDateTime) -> String {

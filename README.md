@@ -85,6 +85,10 @@ provider=email        # only if you don't sign in with email
 in `~/.config/msl/config` (installed `chmod 600`), or `--email/-e` and
 `--password/-p`, or `MSL_EMAIL` / `MSL_PASSWORD`.
 
+Times are MSL's naive wall-clock timestamps, compared in the machine's local
+timezone; set `MSL_TZ` (`UTC` or `+HH:MM`/`-HH:MM`) to interpret them in a
+different zone.
+
 Tokens: access ~24h, refresh ~30d. They're cached in
 `~/.config/msl/session.json` (0600, written via a 0600 temp file + rename).
 Password is only used when the refresh token has also expired. `msl logout`
@@ -131,7 +135,7 @@ so `msl add` requires `--due`.
 $ cargo test
 ```
 
-98 tests: parsers over realistic payloads, every CLI command end-to-end
+99 tests: parsers over realistic payloads, every CLI command end-to-end
 against a fake MyStudyLife backend (`tests/common/fake_msl.rs`: login
 requirement, entity-type check, exclusive `end_date`, 401 handling), and the
 write path including the two-id trap: completing with a `schedule_id` must
