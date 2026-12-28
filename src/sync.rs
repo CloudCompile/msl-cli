@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha1::{Digest, Sha1};
 
 use crate::client::{Error, Subject};
-use crate::parse::sval;
+use crate::parse::{parse_dt, sval};
 
 pub fn norm(s: &str) -> String {
     s.split_whitespace()
@@ -131,6 +131,12 @@ impl Plan {
     }
 }
 
+fn start_date(task: &Value) -> Option<String> {
+    parse_dt(task.get("start_time"))
+        .or_else(|| parse_dt(task.get("due_date")))
+        .map(|dt| dt.date().format("%Y-%m-%d").to_string())
+}
+
 pub fn build_plan(candidates: &[Candidate], existing: &[Value]) -> Plan {
     let mut by_key: BTreeMap<String, Value> = BTreeMap::new();
     for task in existing {
@@ -140,7 +146,9 @@ pub fn build_plan(candidates: &[Candidate], existing: &[Value]) -> Plan {
             .map(sval)
             .unwrap_or_default();
         if !key.is_empty() {
-            by_key.insert(key, task.clone());
+            // keep the first task for a given external id; duplicates are left
+            // untouched rather than silently overwriting the original
+            by_key.entry(key).or_insert_with(|| task.clone());
         }
     }
     let mut plan = Plan::default();
@@ -153,10 +161,8 @@ pub fn build_plan(candidates: &[Candidate], existing: &[Value]) -> Plan {
             plan.create.push(c.clone());
             continue;
         };
-        let start = task.get("start_time").map(sval).unwrap_or_default();
-        let current: String = start.chars().take(10).collect();
         let due = c.due.unwrap().format("%Y-%m-%d").to_string();
-        if current != due {
+        if start_date(task).as_deref() != Some(due.as_str()) {
             plan.update.push((c.clone(), task.clone()));
         } else {
             plan.unchanged.push(c.clone());
@@ -235,7 +241,7 @@ pub struct UpdateRequest<'a> {
 }
 
 pub trait SyncClient {
-    fn subjects(&mut self) -> Vec<Subject>;
+    fn subjects(&mut self) -> Result<Vec<Subject>, Error>;
     fn create_task(&mut self, title: &str, req: CreateRequest<'_>) -> Result<Value, Error>;
     fn update_task(&mut self, task: &Value, req: UpdateRequest<'_>) -> Result<Value, Error>;
 }
@@ -247,14 +253,19 @@ fn with_extra(mut value: Value, key: &str, extra: Value) -> Value {
     value
 }
 
-pub fn apply_plan(client: &mut dyn SyncClient, plan: &Plan, source: &str, dry_run: bool) -> Value {
+pub fn apply_plan(
+    client: &mut dyn SyncClient,
+    plan: &Plan,
+    source: &str,
+    dry_run: bool,
+) -> Result<Value, Error> {
     let mut created: Vec<Value> = Vec::new();
     let mut updated: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
-    let subjects = if dry_run {
+    let subjects = if dry_run || (plan.create.is_empty() && plan.update.is_empty()) {
         Vec::new()
     } else {
-        client.subjects()
+        client.subjects()?
     };
 
     for cand in &plan.create {
@@ -271,19 +282,21 @@ pub fn apply_plan(client: &mut dyn SyncClient, plan: &Plan, source: &str, dry_ru
             source,
         };
         match client.create_task(&cand.title, req) {
-            Ok(_) => created.push(cand.to_json()),
+            Ok(task) => {
+                let mut value = cand.to_json();
+                if let Some(schedule_id) =
+                    task.get("schedule_id").map(sval).filter(|s| !s.is_empty())
+                {
+                    value = with_extra(value, "schedule_id", json!(schedule_id));
+                }
+                created.push(value);
+            }
             Err(e) => failed.push(with_extra(cand.to_json(), "error", json!(e.to_string()))),
         }
     }
 
     for (cand, task) in &plan.update {
-        let was: String = task
-            .get("start_time")
-            .map(sval)
-            .unwrap_or_default()
-            .chars()
-            .take(10)
-            .collect();
+        let was = start_date(task).unwrap_or_else(|| "unknown".to_string());
         if dry_run {
             updated.push(with_extra(cand.to_json(), "was", json!(was)));
             continue;
@@ -300,5 +313,5 @@ pub fn apply_plan(client: &mut dyn SyncClient, plan: &Plan, source: &str, dry_ru
         }
     }
 
-    json!({"created": created, "updated": updated, "failed": failed, "dry_run": dry_run})
+    Ok(json!({"created": created, "updated": updated, "failed": failed, "dry_run": dry_run}))
 }

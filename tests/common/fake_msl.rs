@@ -275,6 +275,24 @@ fn err(message: &str, status: u16) -> (u16, Value) {
     )
 }
 
+fn task_occurrence_rows(tasks: &[Value]) -> Vec<Value> {
+    // The real API repeats a task's occurrence once per day of its span (one
+    // row per covered day), so each task is returned twice here and tasks()
+    // must dedupe by id.
+    let mut out = Vec::new();
+    for t in tasks {
+        let mut row = t.clone();
+        row["entity_type"] = json!("TASK");
+        if row.get("start_time").map(|v| v.is_null()).unwrap_or(true) {
+            let due = row.get("due_date").cloned().unwrap_or(Value::Null);
+            row["start_time"] = due;
+        }
+        out.push(row.clone());
+        out.push(row);
+    }
+    out
+}
+
 fn handle(
     state: &mut State,
     method: &str,
@@ -350,10 +368,10 @@ fn handle(
     if !token_ok {
         return err("Token Verification Failed", 401);
     }
-    if path == "/user-calendar/dashboard" {
+    if path == "/user-calendar/dashboard" && method == "GET" {
         return ok(data::dashboard(), 200);
     }
-    if path == "/user-calendar/calendar" {
+    if path == "/user-calendar/calendar" && method == "GET" {
         let start = q("start_date");
         let end = q("end_date");
         if start.is_empty() || end.is_empty() {
@@ -363,19 +381,10 @@ fn handle(
             );
         }
         let mut out = data::calendar_between(&start, &end);
-        for t in &state.tasks {
-            let mut row = t.clone();
-            row["entity_type"] = json!("TASK");
-            if row.get("start_time").map(|v| v.is_null()).unwrap_or(true) {
-                let due = row.get("due_date").cloned().unwrap_or(Value::Null);
-                row["start_time"] = due;
-            }
-            out.push(row.clone());
-            out.push(row);
-        }
+        out.extend(task_occurrence_rows(&state.tasks));
         return ok(Value::Array(out), 200);
     }
-    if path == "/user-calendar/activities" {
+    if path == "/user-calendar/activities" && method == "GET" {
         let entity = q("entity_type").to_uppercase();
         if !["TASK", "EXAM", "HOLIDAY", "EXTRA"].contains(&entity.as_str()) {
             return err("Invalid Entity Tyoe", 400);
@@ -385,7 +394,7 @@ fn handle(
         }
         return ok(Value::Array(data::activities(&entity)), 200);
     }
-    if path == "/user/profile" {
+    if path == "/user/profile" && method == "GET" {
         return ok(json!({"user": data::user()}), 200);
     }
     if path == "/user-schedule" && method == "POST" {

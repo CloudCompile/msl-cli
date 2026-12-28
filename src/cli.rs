@@ -253,13 +253,19 @@ fn msl_exit(error: Error) -> i32 {
         }
         Error::AuthExpired(message) | Error::Msl(message) => {
             eprintln!("mystudylife error: {message}");
-            3
+            1
         }
     }
 }
 
 fn connect(conn: &Conn) -> Result<(Client, User), i32> {
-    let mut client = Client::new(&conn.base);
+    let mut client = match Client::try_new(&conn.base) {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("bad --base {}: {error}", conn.base);
+            return Err(2);
+        }
+    };
     let cached = client::load_session();
     let has_cached_tokens = matches!(
         &cached,
@@ -535,7 +541,27 @@ fn cmd_add(
                 eprintln!("no subject matching '{course}' ({names})");
                 return Err(1);
             }
-            Some(matches[0].id.clone())
+            let chosen = match subjects
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(course))
+            {
+                Some(exact) => exact,
+                None => {
+                    if matches.len() > 1 {
+                        let names = matches
+                            .iter()
+                            .map(|s| s.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        eprintln!(
+                            "multiple subjects match '{course}': {names}; using {}",
+                            matches[0].name
+                        );
+                    }
+                    matches[0]
+                }
+            };
+            Some(chosen.id.clone())
         }
         None => None,
     };
@@ -712,7 +738,7 @@ fn cmd_rm(conn: &Conn, match_: &str, yes: bool) -> Result<(), i32> {
     }
     if task.schedule_id.is_empty() {
         eprintln!("this task has no schedule id; refusing to guess");
-        return Err(3);
+        return Err(1);
     }
     client.delete_task(&task.schedule_id).map_err(msl_exit)?;
     println!("deleted {}", task.title);

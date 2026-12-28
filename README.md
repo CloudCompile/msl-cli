@@ -131,7 +131,7 @@ so `msl add` requires `--due`.
 $ cargo test
 ```
 
-86 tests: parsers over realistic payloads, every CLI command end-to-end
+98 tests: parsers over realistic payloads, every CLI command end-to-end
 against a fake MyStudyLife backend (`tests/common/fake_msl.rs`: login
 requirement, entity-type check, exclusive `end_date`, 401 handling), and the
 write path including the two-id trap: completing with a `schedule_id` must

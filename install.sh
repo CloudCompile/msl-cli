@@ -6,7 +6,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="${MSL_BIN:-$HOME/.local/bin}"
 CARGO="${CARGO:-$HOME/.cargo/bin/cargo}"
 if [ ! -x "$CARGO" ]; then
-    CARGO="$(command -v cargo)"
+    CARGO="$(command -v cargo || true)"
+fi
+if [ -z "$CARGO" ] || ! command -v "$CARGO" >/dev/null 2>&1; then
+    echo "cargo not found; install Rust from https://rustup.rs and rerun" >&2
+    exit 1
 fi
 
 (cd "$HERE" && CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" "$CARGO" build --release)

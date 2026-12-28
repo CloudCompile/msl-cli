@@ -322,3 +322,49 @@ fn resolve_credentials_missing() {
         other => panic!("expected login error, got {other:?}"),
     }
 }
+
+#[test]
+fn base_url_validation() {
+    assert!(client::validate_base("https://be.mystudylife.com").is_ok());
+    assert!(client::validate_base("https://example.com").is_ok());
+    assert!(client::validate_base("http://127.0.0.1:8080").is_ok());
+    assert!(client::validate_base("http://localhost:3000").is_ok());
+    for bad in [
+        "http://example.com",
+        "file:///etc/passwd",
+        "ftp://be.mystudylife.com",
+        "be.mystudylife.com",
+        "javascript:alert(1)",
+        "https://user@evil.example.com",
+        "",
+    ] {
+        assert!(
+            client::validate_base(bad).is_err(),
+            "{bad} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn untrusted_base_never_receives_the_session_token() {
+    let (_dir, _guard) = config_dir();
+    let mut client = Client::new("https://evil.example.com");
+    client.session = Some(client::Session {
+        user: client::User::default(),
+        access_token: "secret-token".to_string(),
+        refresh_token: String::new(),
+        saved_at: 0.0,
+    });
+    let err = client.dashboard().unwrap_err();
+    match err {
+        Error::Login(message) => assert!(message.contains("untrusted"), "{message}"),
+        other => panic!("expected login error, got {other:?}"),
+    }
+}
+
+#[test]
+fn corrupt_session_file_is_ignored() {
+    let (dir, _guard) = config_dir();
+    std::fs::write(dir.path().join("session.json"), "{ not json").unwrap();
+    assert!(client::load_session().is_none());
+}

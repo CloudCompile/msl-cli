@@ -257,5 +257,6 @@ pub fn render_exams(user: Option<&User>, exams: &[Task]) -> Vec<String> {
 }
 
 pub fn to_json(value: &Value) -> String {
-    serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|e| panic!("failed to serialize JSON output: {e}"))
 }

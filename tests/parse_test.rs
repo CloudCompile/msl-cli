@@ -201,3 +201,47 @@ fn garbage_rows_are_skipped() {
         "(untitled)"
     );
 }
+
+#[test]
+fn parse_dt_keeps_utc_markers_working() {
+    assert_eq!(
+        parse::parse_dt(Some(&json!("2026-11-18T09:40:00Z"))),
+        Some(dt(2026, 11, 18, 9, 40, 0, 0))
+    );
+    assert_eq!(
+        parse::parse_dt(Some(&json!("2026-11-18T09:40:00.464Z"))),
+        Some(dt(2026, 11, 18, 9, 40, 0, 464000))
+    );
+}
+
+#[test]
+fn number_truthiness_is_false_only_for_zero() {
+    assert!(!parse::truthy(&json!(0)));
+    assert!(!parse::truthy(&json!(0.0)));
+    assert!(parse::truthy(&json!(1)));
+    assert!(parse::truthy(&json!(1.5)));
+    assert!(!parse::truthy(&json!("")));
+    assert!(parse::truthy(&json!("x")));
+}
+
+#[test]
+fn parse_day_accepts_dates_words_and_weekday_abbreviations() {
+    use chrono::Datelike;
+    let base = today();
+    assert_eq!(msl_cli::dates::parse_day("today").unwrap(), base);
+    assert_eq!(
+        msl_cli::dates::parse_day("tomorrow").unwrap(),
+        base + Duration::days(1)
+    );
+    assert_eq!(
+        msl_cli::dates::parse_day("2026-12-01").unwrap(),
+        NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+    );
+    let monday = msl_cli::dates::parse_day("mon").unwrap();
+    assert_eq!(monday.weekday(), chrono::Weekday::Mon);
+    assert!(monday > base);
+    let full = msl_cli::dates::parse_day("Wednesday").unwrap();
+    assert_eq!(full.weekday(), chrono::Weekday::Wed);
+    assert!(msl_cli::dates::parse_day("money").is_err());
+    assert!(msl_cli::dates::parse_day("soon").is_err());
+}

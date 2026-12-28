@@ -17,7 +17,10 @@ pub fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Value::Number(n) => match n.as_f64() {
+            Some(f) => f != 0.0,
+            None => n.as_i64().map(|i| i != 0).unwrap_or(n.as_u64().is_some()),
+        },
         Value::String(s) => !s.is_empty(),
         Value::Array(a) => !a.is_empty(),
         Value::Object(o) => !o.is_empty(),
@@ -25,22 +28,29 @@ pub fn truthy(v: &Value) -> bool {
 }
 
 pub fn parse_dt(value: Option<&Value>) -> Option<NaiveDateTime> {
-    let s = value?.as_str()?.trim().replace('Z', "");
+    let s = value?.as_str()?.trim();
     if s.is_empty() {
         return None;
     }
     for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
-        if let Ok(dt) = NaiveDateTime::parse_from_str(&s, fmt) {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, fmt) {
             return Some(dt);
         }
     }
-    if let Ok(day) = NaiveDate::parse_from_str(&s, "%Y-%m-%d") {
+    if let Ok(day) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
         return day.and_hms_opt(0, 0, 0);
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&s) {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
         return Some(dt.naive_local());
     }
-    NaiveDateTime::parse_from_str(&s, "%Y-%m-%dT%H:%M:%S%:z").ok()
+    if let Some(stripped) = s.strip_suffix('Z') {
+        for fmt in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
+            if let Ok(dt) = NaiveDateTime::parse_from_str(stripped, fmt) {
+                return Some(dt);
+            }
+        }
+    }
+    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%:z").ok()
 }
 
 fn meta_of(item: &Value) -> Option<&Map<String, Value>> {

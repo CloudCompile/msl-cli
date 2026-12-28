@@ -538,6 +538,7 @@ dependencies = [
  "base64",
  "chrono",
  "clap",
+ "libc",
  "serde",
  "serde_json",
  "sha1",

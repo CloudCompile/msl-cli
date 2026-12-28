@@ -210,7 +210,7 @@ pub fn exam(idx: usize, title: &str, start: &str, subject: &str) -> Value {
         "end_time": null,
         "completed": false,
         "entity_type": "EXAM",
-        "subject_id": "subj-1",
+        "subject_id": format!("subj-{subject}"),
         "meta_data": {"name": title, "title": title},
         "subject": {"name": subject_name(subject).unwrap()},
         "userSubTasks": [],
@@ -254,6 +254,9 @@ pub fn create_task(body: &Value) -> Value {
         .unwrap_or("")
         .to_string();
     let subject = body.get("subject_id").and_then(Value::as_str);
+    let subject_full = subject
+        .and_then(|s| s.strip_prefix("subj-"))
+        .and_then(subject_name);
     json!({
         "id": format!("occurrence-{n}"),
         "schedule_id": format!("schedule-{n}"),
@@ -263,7 +266,7 @@ pub fn create_task(body: &Value) -> Value {
         "completed": false,
         "entity_type": "TASK",
         "subject_id": subject,
-        "subject": if subject.is_some() { json!({"name": "Biology"}) } else { Value::Null },
+        "subject": subject_full.map(|name| json!({"name": name})),
         "meta_data": body.get("meta_data").cloned().unwrap_or(json!({})),
         "userSubTasks": [],
     })

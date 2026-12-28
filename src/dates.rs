@@ -1,9 +1,13 @@
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
+/// Today's date in the machine's local timezone. MSL sends naive local
+/// timestamps, so all date comparisons stay in local wall-clock time rather
+/// than converting through UTC.
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
+/// The current local wall-clock time, matching MSL's naive timestamps.
 pub fn now() -> NaiveDateTime {
     Local::now().naive_local()
 }
@@ -73,7 +77,7 @@ pub fn parse_day(value: &str) -> Result<NaiveDate, String> {
         "sunday",
     ];
     for (i, name) in names.iter().enumerate() {
-        if value.starts_with(&name[..3]) || value == *name {
+        if value.len() >= 3 && name.starts_with(value.as_str()) {
             let delta = (i as i64 - today.weekday().num_days_from_monday() as i64).rem_euclid(7);
             let delta = if delta == 0 { 7 } else { delta };
             return Ok(today + Duration::days(delta));

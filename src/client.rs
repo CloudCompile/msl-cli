@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::dates;
-use crate::parse::{self, sval, truthy};
+use crate::parse::{sval, truthy};
 
 pub const BASE: &str = "https://be.mystudylife.com";
 pub const WEB_ORIGIN: &str = "https://web.mystudylife.com";
@@ -208,8 +208,22 @@ pub fn save_session(session: &Session) -> Result<(), Error> {
 }
 
 pub fn load_session() -> Option<Session> {
-    let text = std::fs::read_to_string(path("session.json")).ok()?;
-    serde_json::from_str(&text).ok()
+    let file = path("session.json");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("ignoring unreadable session file {}: {e}", file.display());
+            return None;
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(session) => Some(session),
+        Err(e) => {
+            eprintln!("ignoring corrupt session file {}: {e}", file.display());
+            None
+        }
+    }
 }
 
 pub fn clear_session() {
@@ -271,21 +285,82 @@ fn meta_title(task: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn split_base(base: &str) -> Option<(String, String)> {
+    let (scheme, rest) = base.trim().split_once("://")?;
+    let scheme = scheme.to_lowercase();
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        let end = stripped.find(']')?;
+        format!("[{}]", &stripped[..end]).to_lowercase()
+    } else {
+        authority.split(':').next()?.to_lowercase()
+    };
+    Some((scheme, host))
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host == "127.0.0.1" || host == "[::1]"
+}
+
+fn is_trusted_host(host: &str) -> bool {
+    is_loopback(host) || host == "mystudylife.com" || host.ends_with(".mystudylife.com")
+}
+
+pub fn validate_base(base: &str) -> Result<(), Error> {
+    let trimmed = base.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Login("base URL must not be empty".to_string()));
+    }
+    if trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('@') {
+        return Err(Error::Login(format!("invalid base URL: {trimmed}")));
+    }
+    let Some((scheme, host)) = split_base(trimmed) else {
+        return Err(Error::Login(format!("invalid base URL: {trimmed}")));
+    };
+    match scheme.as_str() {
+        "https" => Ok(()),
+        "http" if is_loopback(&host) => Ok(()),
+        "http" => Err(Error::Login(format!(
+            "refusing plain http for non-loopback host {host}; use https"
+        ))),
+        other => Err(Error::Login(format!(
+            "unsupported URL scheme '{other}' in base URL"
+        ))),
+    }
+}
+
 pub struct Client {
     base: String,
+    trusted: bool,
     agent: ureq::Agent,
     pub session: Option<Session>,
 }
 
 impl Client {
     pub fn new(base: &str) -> Self {
+        let trimmed = base.trim_end_matches('/');
+        let trusted = match split_base(trimmed) {
+            Some((scheme, host)) => {
+                is_trusted_host(&host) && (scheme == "https" || is_loopback(&host))
+            }
+            None => false,
+        };
         Client {
-            base: base.trim_end_matches('/').to_string(),
+            base: trimmed.to_string(),
+            trusted,
             agent: ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(30))
                 .build(),
             session: None,
         }
+    }
+
+    pub fn try_new(base: &str) -> Result<Self, Error> {
+        validate_base(base)?;
+        Ok(Self::new(base))
     }
 
     pub fn base(&self) -> &str {
@@ -318,6 +393,12 @@ impl Client {
             .set("Referer", &format!("{WEB_ORIGIN}/"))
             .set("User-Agent", USER_AGENT);
         if auth {
+            if !self.trusted {
+                return Err(Error::Login(format!(
+                    "refusing to send session tokens to untrusted base URL {}",
+                    self.base
+                )));
+            }
             let token = self
                 .session
                 .as_ref()
@@ -363,6 +444,13 @@ impl Client {
             };
             return Err(Error::AuthExpired(m));
         }
+        if !(200..300).contains(&status) {
+            return Err(Error::Msl(if msg.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                msg
+            }));
+        }
         if !truthy_opt(payload.get("success")) {
             let m = message(payload);
             let m = if m.is_empty() {
@@ -386,8 +474,8 @@ impl Client {
             "password": creds.password,
             "provider": provider,
         });
-        let (_, payload) = self.raw_request("POST", "/auth/login", &[], Some(&body), false)?;
-        if !truthy_opt(payload.get("success")) {
+        let (status, payload) = self.raw_request("POST", "/auth/login", &[], Some(&body), false)?;
+        if !(200..300).contains(&status) || !truthy_opt(payload.get("success")) {
             let m = message(&payload);
             return Err(Error::Login(if m.is_empty() {
                 "login failed".to_string()
@@ -408,9 +496,9 @@ impl Client {
 
     pub fn refresh(&mut self, refresh_token: &str) -> Result<Session, Error> {
         let body = json!({"refreshToken": refresh_token});
-        let (_, payload) =
+        let (status, payload) =
             self.raw_request("POST", "/auth/refresh-token", &[], Some(&body), false)?;
-        if !truthy_opt(payload.get("success")) {
+        if !(200..300).contains(&status) || !truthy_opt(payload.get("success")) {
             let m = message(&payload);
             return Err(Error::AuthExpired(if m.is_empty() {
                 "refresh token rejected".to_string()
@@ -605,7 +693,10 @@ impl Client {
         } else {
             "task-incompleted"
         };
-        let value = self.get(&format!("/user-calendar/{verb}/{occurrence_id}"), &[])?;
+        let value = self.get(
+            &format!("/user-calendar/{verb}/{}", encode_component(occurrence_id)),
+            &[],
+        )?;
         Ok(if value.is_object() {
             value
         } else {
@@ -665,7 +756,7 @@ impl Client {
         let schedule_id = task.get("schedule_id").map(sval).unwrap_or_default();
         let (status, payload) = self.raw_request(
             "PATCH",
-            &format!("/user-schedule/{schedule_id}"),
+            &format!("/user-schedule/{}", encode_component(&schedule_id)),
             &[],
             Some(&Value::Object(body)),
             true,
@@ -687,7 +778,7 @@ impl Client {
     pub fn delete_task(&self, schedule_id: &str) -> Result<Value, Error> {
         let (status, payload) = self.raw_request(
             "DELETE",
-            &format!("/user-schedule/{schedule_id}"),
+            &format!("/user-schedule/{}", encode_component(schedule_id)),
             &[],
             None,
             true,
@@ -757,6 +848,29 @@ fn read_line() -> String {
     line
 }
 
+#[cfg(unix)]
+fn read_secret() -> String {
+    use std::os::unix::io::AsRawFd;
+    let stdin = std::io::stdin();
+    let fd = stdin.as_raw_fd();
+    let mut term = unsafe { std::mem::zeroed::<libc::termios>() };
+    if unsafe { libc::tcgetattr(fd, &mut term) } != 0 {
+        return read_line();
+    }
+    let original = term;
+    term.c_lflag &= !libc::ECHO;
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) };
+    let line = read_line();
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &original) };
+    println!();
+    line
+}
+
+#[cfg(not(unix))]
+fn read_secret() -> String {
+    read_line()
+}
+
 pub fn resolve_credentials(
     email: Option<&str>,
     password: Option<&str>,
@@ -790,7 +904,7 @@ pub fn resolve_credentials(
     if prompt && pw.is_empty() {
         print!("MyStudyLife password: ");
         let _ = std::io::stdout().flush();
-        pw = read_line().trim_end_matches(['\r', '\n']).to_string();
+        pw = read_secret().trim_end_matches(['\r', '\n']).to_string();
     }
     if mail.is_empty() || pw.is_empty() {
         return Err(Error::Login(format!(
@@ -803,9 +917,4 @@ pub fn resolve_credentials(
         password: pw,
         provider,
     })
-}
-
-#[allow(dead_code)]
-fn _uses_parse() -> bool {
-    parse::truthy(&Value::Null)
 }

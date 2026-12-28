@@ -175,14 +175,20 @@ struct FakeClient {
     created: Vec<Created>,
     updated: Vec<Updated>,
     fail_titles: Vec<String>,
+    subjects_calls: usize,
+    fail_subjects: bool,
 }
 
 impl SyncClient for FakeClient {
-    fn subjects(&mut self) -> Vec<Subject> {
-        vec![Subject {
+    fn subjects(&mut self) -> Result<Vec<Subject>, Error> {
+        self.subjects_calls += 1;
+        if self.fail_subjects {
+            return Err(Error::Msl("subjects unavailable".to_string()));
+        }
+        Ok(vec![Subject {
             id: "subj-geo".to_string(),
             name: "Geometry Honors".to_string(),
-        }]
+        }])
     }
 
     fn create_task(&mut self, title: &str, req: CreateRequest<'_>) -> Result<Value, Error> {
@@ -197,7 +203,7 @@ impl SyncClient for FakeClient {
             external_id: req.external_id.clone(),
             source: req.source.to_string(),
         });
-        Ok(json!({}))
+        Ok(json!({"id": "occ-new", "schedule_id": "sched-new"}))
     }
 
     fn update_task(&mut self, task: &Value, req: UpdateRequest<'_>) -> Result<Value, Error> {
@@ -219,7 +225,7 @@ fn dry_run_writes_nothing() {
     );
     let plan = sync::build_plan(&cands, &[]);
     let mut client = FakeClient::default();
-    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", true);
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", true).unwrap();
     assert!(client.created.is_empty() && client.updated.is_empty());
     assert_eq!(out["created"].as_array().unwrap().len(), 1);
     assert_eq!(out["dry_run"], true);
@@ -232,7 +238,7 @@ fn apply_creates_with_external_id_and_subject() {
     let cands = sync::candidates_from_week(&week(vec![a]), "Geometry Honors");
     let plan = sync::build_plan(&cands, &[]);
     let mut client = FakeClient::default();
-    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false);
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap();
     assert_eq!(client.created.len(), 1);
     let created = &client.created[0];
     assert_eq!(created.title, "A");
@@ -242,6 +248,10 @@ fn apply_creates_with_external_id_and_subject() {
     assert_eq!(created.description, "d");
     assert_eq!(created.source, "classroom-cli");
     assert!(!out["created"].as_array().unwrap().is_empty());
+    assert_eq!(
+        out["created"][0]["schedule_id"], "sched-new",
+        "the created task's schedule_id is captured"
+    );
 }
 
 #[test]
@@ -257,7 +267,7 @@ fn apply_updates_with_schedule_id() {
     })];
     let plan = sync::build_plan(&cands, &existing);
     let mut client = FakeClient::default();
-    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false);
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap();
     assert_eq!(client.updated.len(), 1);
     let updated = &client.updated[0];
     assert_eq!(updated.schedule_id, "sched-9");
@@ -281,7 +291,7 @@ fn failures_are_reported_not_raised() {
         fail_titles: vec!["A".to_string()],
         ..Default::default()
     };
-    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false);
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap();
     assert_eq!(out["failed"].as_array().unwrap().len(), 1);
     assert_eq!(out["failed"][0]["title"], "A");
     assert_eq!(
@@ -355,4 +365,92 @@ fn plan_serialization() {
     assert_eq!(value["create"][0]["title"], "A");
     assert_eq!(value["create"][0]["due"], "2026-11-17");
     assert!(value["update"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn duplicate_external_ids_keep_the_first_task() {
+    let cands = sync::candidates_from_week(
+        &week(vec![Assignment::new("A", Some(date(2026, 11, 17)))]),
+        "Geo",
+    );
+    let existing = vec![
+        json!({
+            "schedule_id": "first",
+            "start_time": "2026-11-10T00:00:00.000",
+            "meta_data": {"external_id": cands[0].key, "title": "A"},
+        }),
+        json!({
+            "schedule_id": "second",
+            "start_time": "2026-11-17T00:00:00.000",
+            "meta_data": {"external_id": cands[0].key, "title": "A"},
+        }),
+    ];
+    let plan = sync::build_plan(&cands, &existing);
+    assert_eq!(plan.update.len(), 1);
+    assert_eq!(plan.update[0].1["schedule_id"], "first");
+    assert!(plan.unchanged.is_empty());
+}
+
+#[test]
+fn subjects_are_only_fetched_when_something_changes() {
+    let mut client = FakeClient::default();
+    let plan = Plan::default();
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap();
+    assert_eq!(client.subjects_calls, 0);
+    assert_eq!(out["dry_run"], false);
+}
+
+#[test]
+fn subject_fetch_failure_is_surfaced() {
+    let cands = sync::candidates_from_week(
+        &week(vec![Assignment::new("A", Some(date(2026, 11, 17)))]),
+        "Geo",
+    );
+    let plan = sync::build_plan(&cands, &[]);
+    let mut client = FakeClient {
+        fail_subjects: true,
+        ..Default::default()
+    };
+    let err = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap_err();
+    assert!(err.to_string().contains("subjects unavailable"));
+    assert!(client.created.is_empty());
+}
+
+#[test]
+fn start_time_in_other_formats_is_compared_by_date() {
+    let cands = sync::candidates_from_week(
+        &week(vec![Assignment::new("A", Some(date(2026, 11, 17)))]),
+        "Geo",
+    );
+    for stamp in [
+        "2026-11-17T00:00:00.000Z",
+        "2026-11-17T00:00:00",
+        "2026-11-17 00:00:00",
+    ] {
+        let existing = vec![json!({
+            "schedule_id": "s1",
+            "start_time": stamp,
+            "meta_data": {"external_id": cands[0].key, "title": "A"},
+        })];
+        let plan = sync::build_plan(&cands, &existing);
+        assert!(plan.update.is_empty(), "{stamp} should match 2026-11-17");
+        assert_eq!(plan.unchanged.len(), 1);
+    }
+}
+
+#[test]
+fn missing_start_time_reports_unknown_previous_date() {
+    let cands = sync::candidates_from_week(
+        &week(vec![Assignment::new("A", Some(date(2026, 11, 17)))]),
+        "Geo",
+    );
+    let existing = vec![json!({
+        "schedule_id": "s1",
+        "meta_data": {"external_id": cands[0].key, "title": "A"},
+    })];
+    let plan = sync::build_plan(&cands, &existing);
+    assert_eq!(plan.update.len(), 1);
+    let mut client = FakeClient::default();
+    let out = sync::apply_plan(&mut client, &plan, "classroom-cli", false).unwrap();
+    assert_eq!(out["updated"][0]["was"], "unknown");
 }

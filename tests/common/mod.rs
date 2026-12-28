@@ -20,8 +20,12 @@ impl Output {
     }
 
     pub fn json(&self) -> serde_json::Value {
-        serde_json::from_str(&self.stdout)
-            .unwrap_or_else(|e| panic!("stdout was not JSON ({e}): {}", self.stdout))
+        serde_json::from_str(&self.stdout).unwrap_or_else(|e| {
+            panic!(
+                "stdout was not JSON ({e}); exit code {}, stdout: {}, stderr: {}",
+                self.code, self.stdout, self.stderr
+            )
+        })
     }
 }
 

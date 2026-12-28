@@ -231,3 +231,23 @@ fn help() {
         assert!(r.stdout.contains(cmd), "help missing {cmd}: {}", r.stdout);
     }
 }
+
+#[test]
+fn bad_base_is_rejected_before_any_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = run_msl(
+        dir.path(),
+        &[
+            "today",
+            "--base",
+            "http://example.com",
+            "-e",
+            data::EMAIL,
+            "-p",
+            data::PASSWORD,
+        ],
+        None,
+    );
+    assert_eq!(r.code, 2, "{}", r.combined());
+    assert!(r.combined().contains("bad --base"), "{}", r.combined());
+}
